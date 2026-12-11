@@ -115,9 +115,18 @@ async def test_labour_force(client, fake):
     for ids in (data.UNEMPLOYMENT, data.PARTICIPATION):
         for sid in ids.values():
             serve_book(fake, sid, f"/Portals/0/Statistics/l{sid}.xlsx", "labour.xlsx")
-    r = (await client.call_tool("am_labour_force", {"quarters": 2})).structured_content
+    urban = openpyxl.load_workbook(io.BytesIO(fixture_bytes("labour.xlsx")))
+    urban.active.insert_rows(1)
+    urban.active.cell(5, urban.active.max_column, 8.5)
+    buf = io.BytesIO()
+    urban.save(buf)
+    fake[f"/Portals/0/Statistics/l{data.UNEMPLOYMENT['urban']}.xlsx"] = buf.getvalue()
+    result = await client.call_tool("am_labour_force", {"quarters": 2})
+    assert not result.is_error, result.content[0].text
+    r = result.structured_content
     assert r["as_of"] == "زمستان 1404"
     assert [x["period"] for x in r["unemployment"]] == ["زمستان 1404", "پاییز 1404"]
+    assert r["unemployment"][0]["urban"] == 8.5
     assert r["unemployment"][0]["total"] == r["participation"][0]["total"]  # same fixture file for every region
 
 

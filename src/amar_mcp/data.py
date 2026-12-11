@@ -353,13 +353,20 @@ def _value_at(rows: list[list], i: int, want: tuple[int, int]) -> float | None:
 
 
 def _quarters(rows: list[list], n: int) -> list[tuple[str, float | None]]:
-    """Latest n quarters of a one-row labour-force sheet (years on row 1, seasons on row 2, values on row 3)."""
-    nums = [j for j, x in enumerate(rows[3]) if j >= 1 and num(x) is not None]
+    """Latest n quarters of a labour-force sheet with years, seasons and values in consecutive rows."""
+    season_row = next(
+        (i for i, row in enumerate(rows[1:-1], start=1) if any(clean(str(x)) in SEASONS for x in row[1:] if x)),
+        None,
+    )
+    if season_row is None:
+        raise ToolError("Could not read the quarter header of the labour-force table.")
+    years, seasons, values = rows[season_row - 1 : season_row + 2]
+    nums = [j for j, x in enumerate(values) if j >= 1 and num(x) is not None]
     if not nums:
         raise ToolError("The labour-force table has no numbers; amar.org.ir may have changed its layout.")
     last = nums[-1]
-    season = clean(str(rows[2][last]))
-    year = next((int(x) for x in reversed(rows[1][: last + 1]) if num(x) is not None), None)
+    season = clean(str(seasons[last]))
+    year = next((int(x) for x in reversed(years[: last + 1]) if num(x) is not None), None)
     if season not in SEASONS or year is None:
         raise ToolError("Could not read the quarter header of the labour-force table.")
     t = year * 4 + SEASONS.index(season)
@@ -368,7 +375,7 @@ def _quarters(rows: list[list], n: int) -> list[tuple[str, float | None]]:
         if last - k < 1:
             break
         q = t - k
-        out.append((f"{SEASONS[q % 4]} {q // 4}", r2(num(rows[3][last - k]), 1)))
+        out.append((f"{SEASONS[q % 4]} {q // 4}", r2(num(values[last - k]), 1)))
     return out
 
 
@@ -394,19 +401,23 @@ async def am_labour_force(
         wanted = {k: wanted[k] for k in ("unemployment", "participation")}
     else:
         wanted = {measure: wanted[measure]}
-    jobs = {(m, reg): excel_of(sid) for m, ids in wanted.items() for reg, sid in ids.items()}
+
+    async def labour_sheet(sid: int) -> tuple[int, list[list]]:
+        rel, f = await excel_of(sid)
+        workbook = await book(http.SITE + f["url"])
+        return rel["id"], next(iter(workbook.values()))
+
+    jobs = {(m, reg): labour_sheet(sid) for m, ids in wanted.items() for reg, sid in ids.items()}
     found = dict(zip(jobs, await asyncio.gather(*jobs.values()), strict=True))
     out: dict = {"unit": "percent"}
     src = {}
     for m, ids in wanted.items():
         merged: dict[str, dict] = {}
         for reg in ids:
-            rel, f = found[(m, reg)]
-            url = http.SITE + f["url"]
-            sheet = next(iter((await book(url)).values()))
+            release_id, sheet = found[(m, reg)]
             for p, v in _quarters(sheet, quarters):
                 merged.setdefault(p, {"period": p})[reg] = v
-            src[f"{m}_{reg}"] = rel["id"]
+            src[f"{m}_{reg}"] = release_id
         out[m] = list(merged.values())
     out["as_of"] = out[next(iter(wanted))][0]["period"]
     out["source_release_ids"] = src
