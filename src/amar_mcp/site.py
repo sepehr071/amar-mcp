@@ -98,7 +98,7 @@ def parse_release(page: str, statid: int) -> dict:
         if href:
             files.append(
                 {
-                    "url": html.unescape(href.group(1)).split("?")[0],
+                    "url": html.unescape(href.group(1)),
                     "type": ext.lower(),
                     "size_mb": float(size.group(1)) if size else None,
                     "kind": clean(kind.group(1)) if kind else None,

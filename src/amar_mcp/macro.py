@@ -16,9 +16,9 @@ from .site import clean
 PPI_TOTAL = 52141  # producer price index, all sectors, quarterly (updated in place)
 INDICATORS_TITLE = "شاخص های کلان اقتصادی و اجتماعی کشور"
 GDP_TITLE = "حساب های ملی فصلی از سال"
-TOPICS = {  # english alias -> part of the sheet name in the indicators workbook
+TOPICS = {  # English alias -> sheet name pattern in the indicators workbook
     "population": "جمعیت",
-    "household": "بودجه خانوار",
+    "household": "بودجه خانوار|هزینه و در[اآ]مد خانوار",
     "accounts": "حساب",
     "prices": "شاخص",
     "money": "پولی",
@@ -155,9 +155,9 @@ async def am_indicators(
     head = {"source": {"release": rel["id"], "title": rel["title"], "file": url}}
     names = list(sheets)[4:]  # first four sheets are title, contents, symbols, definitions
     if topic is None and table is None:
-        found = {k: next((n for n in names if sub in key(n)), None) for k, sub in TOPICS.items()}
+        found = {k: next((n for n in names if re.search(pattern, key(n))), None) for k, pattern in TOPICS.items()}
         return {**head, "topics": {k: n for k, n in found.items() if n}, "next": "Pass topic."}
-    pool = [(n, split_tables(sheets[n])) for n in names if topic is None or TOPICS[topic] in key(n)]
+    pool = [(n, split_tables(sheets[n])) for n in names if topic is None or re.search(TOPICS[topic], key(n))]
     if topic and not pool:
         raise ToolError(f"No sheet for topic '{topic}' in the current workbook.")
     if table is None:

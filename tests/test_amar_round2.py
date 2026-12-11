@@ -19,11 +19,22 @@ async def test_list_path_filters():
     assert p.startswith("/statistical-information/source/14/types/2/catid/3505/year/1404/publishperiod/26/title/")
 
 
-async def test_indicators_topics_and_tables(client, fake):
+@pytest.mark.parametrize("household_name", ["بودجه خانوار", "هزینه و درامد خانوار"])
+async def test_indicators_topics_and_tables(client, fake, monkeypatch, household_name):
     fake[LIST] = card(58270, macro.INDICATORS_TITLE + " - تاریخ به روزرسانی: 1405/06/18")
     serve_book(fake, 58270, "/Portals/0/Statistics/ind.xlsx", "indicators.xlsx")
+    original_book = macro.book
+
+    async def renamed_book(url):
+        sheets = await original_book(url)
+        return {household_name if "بودجه خانوار" in data.key(n) else n: rows for n, rows in sheets.items()}
+
+    monkeypatch.setattr(macro, "book", renamed_book)
     t = (await client.call_tool("am_indicators", {})).structured_content
     assert t["source"]["release"] == 58270 and set(t["topics"]) == {"trade", "housing", "household"}
+    assert t["topics"]["household"] == household_name
+    household = (await client.call_tool("am_indicators", {"topic": "household"})).structured_content
+    assert any("جینی" in t["title"] for t in household["tables"])
     lst = (await client.call_tool("am_indicators", {"topic": "housing"})).structured_content
     assert lst["tables"][0]["title"].startswith("متوسط قیمت و اجاره")
     r = (await client.call_tool("am_indicators", {"topic": "housing", "table": "اجاره", "last": 2})).structured_content
@@ -114,11 +125,18 @@ def test_parse_cpi_pdf():
     assert data.parse_cpi_pdf("nothing") is None
 
 
-async def test_inflation_reads_pdf_report(client, fake):
+@pytest.mark.parametrize(
+    "pdf_url",
+    ["/Portals/0/Articles/shg0507.pdf", "/LinkClick.aspx?fileticket=report%3d&tabid=182"],
+)
+async def test_inflation_reads_pdf_report(client, fake, pdf_url):
     serve_book(fake, 28579, "/Portals/0/Statistics/cpi.xlsx", "cpi_national.xlsx")
     fake[LIST] = fixture_text("list.html")
-    fake["/statistical-information/statid/58298"] = fixture_text("release_58298.html")
-    fake["/Portals/0/Articles/shg0507.pdf"] = fixture_bytes("cpi_report.pdf")
+    fake["/statistical-information/statid/58298"] = fixture_text("release_58298.html").replace(
+        "/Portals/0/Articles/shg0507.pdf", pdf_url.replace("&", "&amp;")
+    )
+    fake[pdf_url.split("?")[0]] = fixture_bytes("cpi_report.pdf")
     n = (await client.call_tool("am_inflation", {"months": 1})).structured_content["newer_report"]
     assert n["period"] == "1405-07" and n["national"]["point_to_point_pct"] == 88.7
     assert n["national"]["groups"][0]["group"].startswith("01 -")
+    assert str(fake.calls[-1].url) == "https://amar.org.ir" + pdf_url
